@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Sale, GeneralFilters } from "../types";
-import { buildResellerCreditRows, filterReportData, getReportKpis, ReportData } from "./reportService";
+import { buildResellerCreditRows, filterReportData, getReportKpis, reportResellerId, ReportData } from "./reportService";
 
 const sale = (overrides: Partial<Sale> = {}): Sale => ({
   id: "s1", sale_number: "VTE-1", store_id: "central", customer_name: "Revendeur A",
@@ -11,6 +11,19 @@ const sale = (overrides: Partial<Sale> = {}): Sale => ({
 } as Sale);
 const filters: GeneralFilters = { storeIds: [], statuses: [], movementTypes: [], categoryIds: [], resellerPaymentStatus: "ALL" };
 const data = (sales: Sale[]): ReportData => ({ articles: [], stores: [], stocks: [], transfers: [], movements: [], sales, productions: [], auditLogs: [] });
+
+test("article sales select the exact reseller, including historical sales without an account", () => {
+  const legacy = sale({ id: "legacy", credit_customer_id: undefined, customer_phone: "034" });
+  const source = data([
+    sale(), sale({ id: "same-name", credit_customer_id: "b" }),
+    sale({ id: "other-store", store_id: "shop" }), sale({ id: "retail", customer_type: "PARTICULIER" }),
+    legacy, { ...legacy, id: "other-phone", customer_phone: "032" }
+  ]);
+  const scoped = { ...filters, resellerPaymentStatus: undefined, storeIds: ["central"] };
+  assert.deepEqual(filterReportData(source, { ...scoped, resellerIds: ["a"] }).sales.map(row => row.id), ["s1"]);
+  assert.deepEqual(filterReportData(source, { ...scoped, resellerIds: ["a", reportResellerId(legacy)] }).sales.map(row => row.id), ["s1", "legacy"]);
+  assert.deepEqual(filterReportData(source, { ...scoped, resellerIds: [] }).sales.map(row => row.id), ["s1", "same-name", "retail", "legacy", "other-phone"]);
+});
 
 test("summary counts cumulative payments once and separates reseller accounts with the same name", () => {
   const rows = buildResellerCreditRows([

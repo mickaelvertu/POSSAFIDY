@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSalesStoreMatrix } from "./salesStoreMatrix";
-import { filterReportData, type ReportData } from "./reportService";
+import { buildSalesResellerMatrix, filterReportData, type ReportData } from "./reportService";
 import { getReportTableConfig } from "./reportColumns";
 import { reportSources } from "./reportReadiness";
 import type { Article, Store, Sale, GeneralFilters } from "../types";
@@ -52,4 +52,34 @@ test("dynamic table has numeric quantities and consistent column and grand total
   assert.equal(column.footer!(table.rows), 2);
   assert.equal(table.columns.at(-1)!.footer!(table.rows), 5);
   assert.ok(reportSources("SALES_BY_STORE_ARTICLE").includes("Ventes"));
+});
+
+test("reseller matrix combines validated sales across stores by customer and keeps customer columns distinct", () => {
+  const reseller = (record: Sale, id: string, phone: string) => ({
+    ...record, customer_type: "REVENDEUR" as const, customer_name: "Client", credit_customer_id: id, customer_phone: phone,
+  });
+  const source = data([
+    reseller(sale("1", "one", 2), "customer-1", "111"),
+    reseller(sale("2", "two", 3), "customer-1", "111"),
+    reseller(sale("3", "two", 4), "customer-2", "222"),
+    reseller(sale("4", "one", 100, "CANCELLED"), "customer-2", "222"),
+    reseller(sale("5", "one", 100, "VALIDATED", "2026-11-05T00:00:00"), "customer-2", "222"),
+    sale("6", "one", 100),
+  ]);
+  const selection = { ...filters, startDate: "2026-11-04", endDate: "2026-11-04" };
+  const matrixFor = (options: GeneralFilters) =>
+    buildSalesResellerMatrix(filterReportData(source, options, "SALES_BY_RESELLER_ARTICLE"), options);
+  const matrix = matrixFor(selection);
+  assert.deepEqual(matrix.rows[0].quantities, { "customer-1": 5, "customer-2": 4 });
+  assert.equal(matrix.rows[1].total, 0);
+  assert.equal(matrix.total, 9);
+  const table = getReportTableConfig("SALES_BY_RESELLER_ARTICLE", { salesResellerMatrix: matrix } as any);
+  const column = table.columns.find(column => column.key === "reseller:customer-2")!;
+  assert.equal(column.label, "Client — 222");
+  assert.equal(column.footer!(table.rows), 4);
+  assert.equal(table.columns.at(-1)!.footer!(table.rows), 9);
+  const filtered = matrixFor({ ...selection, storeIds: ["two"], resellerIds: ["customer-1"], articleIds: ["a"] });
+  assert.deepEqual(filtered.resellers.map(customer => customer.id), ["customer-1"]);
+  assert.equal(filtered.rows.length, 1);
+  assert.equal(filtered.total, 3);
 });

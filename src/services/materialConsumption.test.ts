@@ -2,10 +2,38 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Article, Store, UserProfile } from "../types";
 import { canConsumeMaterials, canStoreRawMaterials, validateMaterialConsumption } from "./materialConsumption";
+import { filterReportData, isDirectConsumption, type ReportData } from "./reportService";
 
 const material = { is_active: true, article_type: "RAW_MATERIAL" } as Article;
 const manager = { roleId: "RESPONSABLE_MAGASIN", storeIds: ["depot"], permissions: ["stock.edit"] } as UserProfile;
 const depot = { id: "depot", store_type: "CENTRAL_WAREHOUSE", is_active: true } as Store;
+
+test("consumption report uses the validation date and filters individual material lines", () => {
+  const consumptions = [
+    { article_id: "material", article_name: "Résine", quantity: 2 },
+    { article_id: "other", article_name: "Pigment", quantity: 20 },
+  ];
+  const completed = {
+    id: "completed", manufacturer_store_id: "depot", status: "COMPLETED",
+    created_at: new Date(2026, 9, 31).getTime(), validated_at: new Date(2026, 10, 1).getTime(),
+    consumptions, outputs: [],
+  };
+  const direct = { id: "direct", store_id: "depot", article_id: "material", created_at: completed.validated_at,
+    movement_type: "CONSUMPTION", reference_type: "CONSUMPTION", quantity: -3 };
+  const data = {
+    articles: [], stores: [], stocks: [], transfers: [], sales: [], auditLogs: [],
+    productions: [completed, { ...completed, id: "legacy", created_at: completed.validated_at, validated_at: undefined },
+      { ...completed, id: "draft", status: "DRAFT" }],
+    movements: [direct, { ...direct, id: "production-movement", reference_type: "PRODUCTION" }],
+  } as unknown as ReportData;
+  const result = filterReportData(data, {
+    storeIds: ["depot"], statuses: [], categoryIds: [], movementTypes: [],
+    startDate: "2026-11-01", endDate: "2026-11-01", articleId: "material", maxQty: 5,
+  }, "RAW_MATERIAL_CONSUMPTION");
+  assert.deepEqual(result.productions.map(row => row.id), ["completed", "legacy"]);
+  assert.deepEqual(result.productions.map(row => row.consumptions), [[consumptions[0]], [consumptions[0]]]);
+  assert.deepEqual(result.movements.filter(isDirectConsumption).map(row => row.id), ["direct"]);
+});
 
 test("assigned manufacturer managers can consume materials, without access to other stores", () => {
   const factory = { ...depot, store_type: "MANUFACTURER" } as Store;

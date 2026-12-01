@@ -4,7 +4,7 @@ import type { User } from "../types/auth";
 import { authorizationKey, isRetryableReadError, mergeRecords, sessionReadAccess } from "./dataSyncPolicy";
 import { subscribeSources } from "./liveSubscription";
 import { readHistoryPage, withReadDeadline, type HistoryShard } from "./historyPaging";
-import { reportHistory, reportSources } from "./reportReadiness";
+import { reportHistory, reportSources, usesMovementReport } from "./reportReadiness";
 
 const user: User = { id: "user", firstName: "A", lastName: "B", email: "a@example.test", status: "ACTIVE", role: "VENDEUR", permissions: ["sales.view", "stock.view"], assignedStores: ["store-b", "store-a"], visibleArticleTypes: ["RESALE"], createdAt: "", updatedAt: "" };
 
@@ -117,9 +117,13 @@ test("history merging deduplicates live inserts overlapping later pages", () => 
 test("stock and sales reports do not wait for unrelated histories or payroll", () => {
   assert.equal(reportHistory("STOCK_STATUS"), null);
   assert.equal(reportHistory("SALES"), null);
-  assert.equal(reportHistory("STOCK_MOVEMENTS"), "movements");
+  assert.equal(reportHistory("STOCK_MOVEMENTS"), null);
   assert.equal(reportHistory("STOCK_LEDGER"), null);
   assert.equal(reportHistory("AUDIT_LOG"), "audit");
+  assert.equal(usesMovementReport("STOCK_MOVEMENTS"), true);
+  assert.equal(usesMovementReport("RAW_MATERIAL_CONSUMPTION"), true);
+  assert.equal(usesMovementReport("STOCK_LEDGER"), true);
+  assert.equal(usesMovementReport("TRANSFERS"), false);
   assert.deepEqual(reportSources("STOCK_STATUS"), ["Magasins", "Articles", "Catégories", "Stocks"]);
   assert.equal(reportSources("STOCK_LEDGER").includes("Stocks"), true);
   assert.equal(reportSources("SALES").includes("Productions"), false);

@@ -795,6 +795,7 @@ export interface GeneralFilters {
   articleId?: string;
   articleIds?: string[]; // multi-sélection d'articles précis
   customerName?: string;
+  resellerIds?: string[];
   resellerPaymentStatus?: "ALL" | PaymentStatus;
   sellerId?: string;
 }
@@ -813,9 +814,11 @@ export type ReportType =
   | "SALES"
   | "SALES_BY_CUSTOMER"
   | "SALES_BY_STORE_ARTICLE"
+  | "SALES_BY_RESELLER_ARTICLE"
   | "SALES_BY_ARTICLE"
   | "SALES_BY_CATEGORY"
   | "RAW_MATERIAL_CONSUMPTION"
+  | "PRODUCTION_CONSOLIDATED"
   | "PRODUCTION"
   | "RETURNS"
   | "AUDIT_LOG"

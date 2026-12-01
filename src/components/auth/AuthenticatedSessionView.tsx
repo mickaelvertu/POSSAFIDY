@@ -61,7 +61,7 @@ import { overviewSources, useSessionSync } from "../../hooks/useSessionSync";
 import { useHistoryPages } from "../../hooks/useHistoryPages";
 import { useLedgerReport } from "../../hooks/useLedgerReport";
 import HistoryPaging from "../HistoryPaging";
-import { reportHistory, reportSources } from "../../services/reportReadiness";
+import { reportHistory, reportSources, usesMovementReport } from "../../services/reportReadiness";
 import NotificationBell from "../NotificationBell";
 import NotificationActionWindow from "../NotificationActionWindow";
 import { buildActionNotifications, type ActionNotification } from "../../services/notificationService";
@@ -314,21 +314,21 @@ export default function AuthenticatedSessionView() {
   }, [canManageUsers, authScope, synchronization.retryVersion]);
 
   const openReportHistory = activeModule === "reports" ? reportHistory(reportRequest?.type || selectedReportType) : null;
-  const needsMovementHistory = activeModule === "stocks" || activeModule === "production" || openReportHistory === "movements";
+  const needsMovementHistory = activeModule === "stocks" || activeModule === "production";
   const needsAuditHistory = activeModule === "audit" || activeModule === "procurement" || openReportHistory === "audit";
   const movementHistory = useHistoryPages<StockMovement>(`${authScope}:${needsMovementHistory}`,
     () => needsMovementHistory && user?.status === "ACTIVE" ? scopedQueries("movements", ["store_id"], canManageStores ? undefined : user.assignedStores) : [], setMovements);
   const auditHistory = useHistoryPages<AuditLog>(`${authScope}:${needsAuditHistory}`,
     () => needsAuditHistory && user?.status === "ACTIVE" ? [canManageStores ? collectionQuery("auditLogs") : collectionQuery("auditLogs", where("user_id", "==", user.id))] : [], setAuditLogs);
   const ledgerReport = useLedgerReport(reportRequest, authScope, canManageStores ? undefined : user?.assignedStores || []);
+  const loadsReportMovements = reportRequest !== null && usesMovementReport(reportRequest.type);
 
   // Only the selected report's history can delay that report, never the report catalog.
   useEffect(() => {
     if (activeModule !== "reports" && !reportRequest) return;
     const required = reportHistory(reportRequest?.type || selectedReportType);
-    if (required === "movements" && movementHistory.hasMore && !movementHistory.loading && !movementHistory.error) void movementHistory.loadAll();
     if (required === "audit" && auditHistory.hasMore && !auditHistory.loading && !auditHistory.error) void auditHistory.loadAll();
-  }, [activeModule, selectedReportType, reportRequest, movementHistory.hasMore, movementHistory.loading, movementHistory.error, auditHistory.hasMore, auditHistory.loading, auditHistory.error]);
+  }, [activeModule, selectedReportType, reportRequest, auditHistory.hasMore, auditHistory.loading, auditHistory.error]);
 
 
   useEffect(() => {
@@ -591,7 +591,7 @@ export default function AuthenticatedSessionView() {
     if (type === "TREASURY") return treasury.enabled && treasury.ready && !treasury.error;
     if (!reportSources(type).every(label => synchronization.status[label] === "ready")) return false;
     const required = reportHistory(type);
-    const history = required === "movements" ? movementHistory : required === "audit" ? auditHistory : null;
+    const history = required === "audit" ? auditHistory : null;
     return !history || (!history.hasMore && !history.loading && !history.error);
   };
 
@@ -2797,7 +2797,7 @@ export default function AuthenticatedSessionView() {
             <ReportsView
               isReportReady={isReportReady}
               onSelectReport={type => { setSelectedReportType(type); setReportRequest(null); }}
-              historyStatus={reportHistory(selectedReportType) === "movements" ? <HistoryPaging {...movementHistory} label="Mouvements" /> : reportHistory(selectedReportType) === "audit" ? <HistoryPaging {...auditHistory} label="Audit" /> : undefined}
+              historyStatus={reportHistory(selectedReportType) === "audit" ? <HistoryPaging {...auditHistory} label="Audit" /> : undefined}
               userAuditReport={canManageStores ? (payrollLoadedKey === payrollRequestKey && !auxiliaryLoading && !usersLoading && !usersError && Object.keys(auxiliaryErrors).length === 0 ? <UserAuditReport users={managedUsers} employees={employees} sales={sales} advances={salaryAdvances} payslips={payslips} counts={inventoryCounts} stores={accessibleStores} /> : <p role="status">Chargement du personnel et de la paie...</p>) : undefined}
               stores={accessibleStores}
               categories={categories}
@@ -2816,17 +2816,17 @@ export default function AuthenticatedSessionView() {
               currentUser={currentAppUser}
               onOpenReportViewer={(type, filters) => { if (isReportReady(type)) setReportRequest({ type, filters }); }}
             />
-            {reportRequest?.type === "STOCK_LEDGER" && !ledgerReport.ready && (
+            {loadsReportMovements && !ledgerReport.ready && (
               <div role="status" className="rounded-xl border border-slate-600 bg-slate-800 p-4 text-sm text-slate-100">
-                <p>Grille des mouvements · {ledgerReport.rows.length} mouvements chargés pour la période sélectionnée.</p>
-                <p className="mt-2">{ledgerReport.error || "Chargement de tous les mouvements depuis le serveur… La grille s’ouvrira lorsque toute la période sera chargée."}</p>
+                <p>{ledgerReport.loadedCount} mouvements chargés pour la période sélectionnée.</p>
+                <p className="mt-2">{ledgerReport.error || "Chargement des mouvements depuis le serveur…"}</p>
                 <div className="mt-3 flex gap-3">
-                  {ledgerReport.error && <button type="button" onClick={ledgerReport.retry} className="rounded-lg bg-blue-600 px-3 py-2">Réessayer</button>}
-                  <button type="button" onClick={() => setReportRequest(null)} className="rounded-lg border border-slate-500 px-3 py-2">Annuler</button>
+                  {ledgerReport.error && <button type="button" onClick={ledgerReport.retry} className="btn btn-sm">Réessayer</button>}
+                  <button type="button" onClick={() => setReportRequest(null)} className="btn btn-sm btn-outline">Annuler</button>
                 </div>
               </div>
             )}
-            {reportRequest && isReportReady(reportRequest.type) && (reportRequest.type !== "STOCK_LEDGER" || ledgerReport.ready) && (
+            {reportRequest && isReportReady(reportRequest.type) && (!loadsReportMovements || ledgerReport.ready) && (
               <ReportViewer
                 reportType={reportRequest.type}
                 filters={reportRequest.filters}
@@ -2835,7 +2835,7 @@ export default function AuthenticatedSessionView() {
                 articles={articles}
                 stocks={visibleStocks}
                 transfers={visibleTransfers}
-                movements={reportRequest.type === "STOCK_LEDGER" ? visibleLedgerMovements : visibleMovements}
+                movements={loadsReportMovements ? visibleLedgerMovements : visibleMovements}
                 sales={visibleSales}
                 productions={visibleProductions}
                 auditLogs={visibleAuditLogs}

@@ -19,7 +19,7 @@ import {
   StockTransferLine,
   StoreStock
 } from "../types";
-import { type TreasuryReportRow, buildResellerCreditRows, ResellerCreditRow, EXPENSE_CATEGORY_LABELS, expenseStatus, PAYMENT_METHOD_LABELS } from "./reportService";
+import { type TreasuryReportRow, buildResellerCreditRows, type buildSalesResellerMatrix, consolidateProduction, type ConsolidatedProductionRow, ResellerCreditRow, EXPENSE_CATEGORY_LABELS, expenseStatus, isDirectConsumption, PAYMENT_METHOD_LABELS } from "./reportService";
 
 export interface ReportColumn<T = any> {
   key: string;
@@ -41,6 +41,7 @@ export interface ReportTableConfig<T = any> {
 
 export interface ReportColumnsContext {
   salesStoreMatrix?: { stores: Store[]; rows: SalesStoreRow[] };
+  salesResellerMatrix?: ReturnType<typeof buildSalesResellerMatrix>;
   getStoreName: (id: string) => string;
   getCategoryName: (id: string) => string;
   getArticle: (id: string) => Article | undefined;
@@ -95,21 +96,28 @@ export function getReportTableConfig(reportType: ReportType, ctx: ReportColumnsC
       ];
       return { columns, rows: ctx.treasuryRows || [], rowKey: row => row.id };
     }
-    case "SALES_BY_STORE_ARTICLE": {
-      const matrix = ctx.salesStoreMatrix || { stores: [], rows: [] };
+    case "SALES_BY_STORE_ARTICLE":
+    case "SALES_BY_RESELLER_ARTICLE": {
+      const byReseller = reportType === "SALES_BY_RESELLER_ARTICLE";
+      const matrix = byReseller ? ctx.salesResellerMatrix : ctx.salesStoreMatrix;
+      const groups = byReseller
+        ? (ctx.salesResellerMatrix?.resellers ?? []).map(reseller => ({
+          id: reseller.id, label: reseller.phone ? `${reseller.name} — ${reseller.phone}` : reseller.name,
+        }))
+        : (ctx.salesStoreMatrix?.stores ?? []).map(store => ({ id: store.id, label: getStoreName(store.id) }));
       const columns: ReportColumn<SalesStoreRow>[] = [
         { key: "code", label: "Code article", value: row => row.article.code },
         { key: "article", label: "Produits", value: row => row.article.name },
         { key: "unit", label: "Unité", value: row => row.article.unit },
-        ...matrix.stores.map(store => ({
-          key: "store:" + store.id, label: getStoreName(store.id), align: "right" as const,
-          value: (row: SalesStoreRow) => row.quantities[store.id] || 0,
-          footer: (rows: SalesStoreRow[]) => sum(rows.map(row => row.quantities[store.id] || 0))
+        ...groups.map(group => ({
+          key: (byReseller ? "reseller:" : "store:") + group.id, label: group.label, align: "right" as const,
+          value: (row: SalesStoreRow) => row.quantities[group.id] || 0,
+          footer: (rows: SalesStoreRow[]) => sum(rows.map(row => row.quantities[group.id] || 0))
         })),
-        { key: "total", label: "S/TOTAL PDV", align: "right", value: row => row.total,
+        { key: "total", label: byReseller ? "TOTAL REVENDEURS" : "S/TOTAL PDV", align: "right", value: row => row.total,
           footer: rows => sum(rows.map(row => row.total)) }
       ];
-      return { columns, rows: matrix.rows, rowKey: row => row.article.id };
+      return { columns, rows: matrix?.rows ?? [], rowKey: row => row.article.id };
     }
     case "RESELLER_CREDIT": {
       const columns: ReportColumn<ResellerCreditRow>[] = [
@@ -297,7 +305,7 @@ export function getReportTableConfig(reportType: ReportType, ctx: ReportColumnsC
     case "RAW_MATERIAL_CONSUMPTION": {
       type Row = { production: Production; line: Production["consumptions"][number] };
       const directProductions = ctx.reportMovements
-        .filter(m => m.movement_type === "CONSUMPTION" && m.reference_type === "CONSUMPTION" && m.quantity < 0)
+        .filter(isDirectConsumption)
         .map(m => {
           const article = getArticle(m.article_id);
           return {
@@ -310,14 +318,14 @@ export function getReportTableConfig(reportType: ReportType, ctx: ReportColumnsC
       const rows: Row[] = [...ctx.reportProductions.filter(p => p.status === "COMPLETED"), ...directProductions].flatMap(production => production.consumptions.map(line => ({ production, line })));
       const columns: ReportColumn<Row>[] = [
         { key: "number", label: "Référence", value: r => r.production.production_number },
-        { key: "date", label: "Date", value: r => r.production.created_at, render: r => new Date(r.production.created_at).toLocaleDateString("fr-FR") },
+        { key: "date", label: "Date", value: r => r.production.validated_at ?? r.production.created_at, render: r => new Date(r.production.validated_at ?? r.production.created_at).toLocaleDateString("fr-FR") },
         { key: "store", label: "Atelier", value: r => getStoreName(r.production.manufacturer_store_id) },
         { key: "article", label: "Matière première", value: r => `${r.line.article_code} ${r.line.article_name}` },
         { key: "quantity", label: "Quantité consommée", align: "right", value: r => r.line.quantity, render: r => `${r.line.quantity} ${r.line.unit}`, footer: rows => [...rows.reduce((totals, r) => totals.set(r.line.unit, (totals.get(r.line.unit) || 0) + r.line.quantity), new Map<string, number>())].map(([unit, quantity]) => `${quantity} ${unit}`).join(" · ") },
         { key: "operator", label: "Opérateur", value: r => r.production.created_by_name },
         { key: "notes", label: "Motif / Notes", value: r => r.production.notes || "" }
       ];
-      return { columns, rows, rowKey: r => r.line.id };
+      return { columns, rows, rowKey: r => JSON.stringify([r.production.id, r.line.id]) };
     }
 
     case "RETURNS": {
@@ -331,6 +339,24 @@ export function getReportTableConfig(reportType: ReportType, ctx: ReportColumnsC
         { key: "status", label: "Statut", value: t => t.status }
       ];
       return { columns, rows, rowKey: t => t.id };
+    }
+
+    case "PRODUCTION_CONSOLIDATED": {
+      const columns: ReportColumn<ConsolidatedProductionRow>[] = [
+        { key: "store", label: "Atelier", value: row => getStoreName(row.storeId) },
+        { key: "code", label: "Code article", value: row => row.code },
+        { key: "article", label: "Article produit", value: row => row.name },
+        { key: "unit", label: "Unité", value: row => row.unit },
+        { key: "count", label: "Fabrications validées", align: "right", value: row => row.productionIds.size,
+          footer: rows => new Set(rows.flatMap(row => [...row.productionIds])).size },
+        { key: "quantity", label: "Quantité produite", align: "right", value: row => row.quantity,
+          footer: rows => {
+            const totals = new Map<string, number>();
+            for (const row of rows) totals.set(row.unit, (totals.get(row.unit) ?? 0) + row.quantity);
+            return [...totals].map(([unit, quantity]) => `${quantity.toLocaleString("fr-FR")} ${unit}`).join(" · ");
+          } },
+      ];
+      return { columns, rows: consolidateProduction(ctx.reportProductions), rowKey: row => row.id };
     }
 
     case "PRODUCTION": {

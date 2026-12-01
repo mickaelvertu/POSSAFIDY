@@ -17,7 +17,7 @@ import {
   CashHandover,
   GeneralFilters 
 } from "../types";
-import { buildTreasuryReportRows, EXPENSE_CATEGORY_LABELS, filterReportData, RESELLER_PAYMENT_LABELS } from "../services/reportService";
+import { buildSalesResellerMatrix, buildTreasuryReportRows, EXPENSE_CATEGORY_LABELS, filterReportData, reportResellerId, RESELLER_PAYMENT_LABELS } from "../services/reportService";
 import { downloadReportCsv, getReportTableConfig } from "../services/reportColumns";
 import ReportDataTable, { ReportSortState } from "./ReportDataTable";
 import StockLedgerGrid from "./StockLedgerGrid";
@@ -80,7 +80,7 @@ export default function ReportViewer({
   const getStoreName = (id: string) => { const s = stores.find(st => st.id === id); return s ? storeLabel(s) : id; };
   const getCategoryName = (id: string) => categories.find(c => c.id === id)?.name || id;
   const getArticle = (id: string) => articles.find(a => a.id === id);
-  const filteredData = useMemo(() => filterReportData({ articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements }, reportType === "RESELLER_CREDIT" ? { ...filters, statuses: [], resellerPaymentStatus: filters.resellerPaymentStatus || "ALL" } : filters), [articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements, filters, reportType]);
+  const filteredData = useMemo(() => filterReportData({ articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements }, reportType === "RESELLER_CREDIT" ? { ...filters, statuses: [], resellerPaymentStatus: filters.resellerPaymentStatus || "ALL" } : filters, reportType), [articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements, filters, reportType]);
   const reportStocks = filteredData.stocks;
   const reportTransfers = filteredData.transfers;
   const reportMovements = filteredData.movements;
@@ -95,6 +95,8 @@ export default function ReportViewer({
   const reportSales = filteredData.sales;
   const salesStoreMatrix = useMemo(() => reportType === "SALES_BY_STORE_ARTICLE"
     ? buildSalesStoreMatrix(filteredData, filters) : undefined, [reportType, filteredData, filters]);
+  const salesResellerMatrix = useMemo(() => reportType === "SALES_BY_RESELLER_ARTICLE"
+    ? buildSalesResellerMatrix(filteredData, filters) : undefined, [reportType, filteredData, filters]);
   const reportProductions = filteredData.productions;
   const reportAuditLogs = filteredData.auditLogs;
   const reportExpenses = filteredData.expenses || [];
@@ -137,6 +139,7 @@ export default function ReportViewer({
 
   const tableConfig = useMemo(() => getReportTableConfig(reportType, {
     salesStoreMatrix,
+    salesResellerMatrix,
     getStoreName,
     getCategoryName,
     getArticle,
@@ -156,7 +159,7 @@ export default function ReportViewer({
     salesByArticle,
     salesByCategory,
     filteredSalesLines
-  }), [sales, auditLogs, salesStoreMatrix, reportType, reportStocks, reportMovements, reportLedger, reportTransfers, reportSales, reportProductions, reportAuditLogs, reportExpenses, filteredData.cashHandovers, filteredData.purchases, treasuryFunds, treasuryMovements, filters, salesByCustomer, salesByArticle, salesByCategory, filteredSalesLines]);
+  }), [sales, auditLogs, salesStoreMatrix, salesResellerMatrix, reportType, reportStocks, reportMovements, reportLedger, reportTransfers, reportSales, reportProductions, reportAuditLogs, reportExpenses, filteredData.cashHandovers, filteredData.purchases, treasuryFunds, treasuryMovements, filters, salesByCustomer, salesByArticle, salesByCategory, filteredSalesLines]);
 
   const hiddenKeys = useMemo(() => new Set(hiddenKeysByReport[reportType] || []), [hiddenKeysByReport, reportType]);
 
@@ -229,6 +232,20 @@ export default function ReportViewer({
       parts.push("Ventes validées ; période selon la date de vente ; encaissements cumulés et soldes à ce jour.");
     }
     if (filters.customerName) parts.push(`Client / revendeur : ${filters.customerName}`);
+    if (filters.resellerIds?.length) {
+      const selected = new Set(filters.resellerIds);
+      const latestSales = new Map<string, Sale>();
+      for (const sale of sales) {
+        if (sale.customer_type !== "REVENDEUR" || (filters.storeIds.length > 0 && !filters.storeIds.includes(sale.store_id))) continue;
+        const id = reportResellerId(sale);
+        if (!selected.has(id)) continue;
+        const previous = latestSales.get(id);
+        if (!previous || sale.created_at > previous.created_at) latestSales.set(id, sale);
+      }
+      const names = filters.resellerIds.map(id => latestSales.get(id)).filter(sale => sale !== undefined)
+        .map(sale => sale.customer_phone ? `${sale.customer_name} — ${sale.customer_phone}` : sale.customer_name);
+      if (names.length) parts.push(`Revendeurs : ${names.join(", ")}`);
+    }
     if (filters.searchRef) parts.push(`Recherche : ${filters.searchRef}`);
     return parts;
   };
@@ -238,6 +255,7 @@ export default function ReportViewer({
     SUPPLIER_PURCHASES: "N° 21 — RAPPORT DES ACHATS FOURNISSEURS",
     TREASURY: "N° 22 — RAPPORT DE TRÉSORERIE",
     SALES_BY_STORE_ARTICLE: "N° 20 — QUANTITÉS VENDUES PAR ARTICLE ET POINT DE VENTE",
+    SALES_BY_RESELLER_ARTICLE: "N° 24 — QUANTITÉS VENDUES PAR ARTICLE ET CLIENT REVENDEUR",
     RESELLER_CREDIT: "N° 17 — CRÉDITS & ENCAISSEMENTS DES REVENDEURS",
     STOCK_BY_ARTICLE: "N\u00b0 18 \u2014 \u00c9TAT DU STOCK PAR ARTICLE CONSOLID\u00c9",
     STOCK_STATUS: "RAPPORT OFFICIEL DE L'ÉTAT DU STOCK MULTI-MAGASINS",
@@ -252,6 +270,7 @@ export default function ReportViewer({
     SALES_BY_CATEGORY: "VENTES PAR CATÉGORIE DE PRODUITS GILEADA",
     RAW_MATERIAL_CONSUMPTION: "ÉTAT DE CONSOMMATION DES MATIÈRES PREMIÈRES",
     PRODUCTION: "REGISTRE DE FABRICATION & PRODUITS FINIS LABORATOIRE",
+    PRODUCTION_CONSOLIDATED: "PRODUCTION CONSOLIDÉE PAR ARTICLE ET PAR ATELIER",
     RETURNS: "REGISTRE DES RETOURS VERS LE DÉPÔT CENTRAL",
     AUDIT_LOG: "JOURNAL D'AUDIT ET DE TRAÇABILITÉ DES OPÉRATIONS",
     CASH_HANDOVERS: "RAPPORT DES REMISES DE CAISSE",
@@ -389,7 +408,7 @@ export default function ReportViewer({
             </div>
           </div>
 
-          {reportType === "SALES_BY_STORE_ARTICLE" && <>
+          {(reportType === "SALES_BY_STORE_ARTICLE" || reportType === "SALES_BY_RESELLER_ARTICLE") && <>
             <style>{"@media print { @page { size: A3 landscape; } }"}</style>
             <p className="mb-3 text-xs text-slate-600">Quantités des ventes validées pendant la période sélectionnée. Les articles sans vente restent affichés à zéro. Les quantités se lisent dans l’unité de chaque article.</p>
           </>}

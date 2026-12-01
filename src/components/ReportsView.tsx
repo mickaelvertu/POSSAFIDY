@@ -20,7 +20,8 @@ import {
   MovementDirection,
   ArticleTypeCode
 } from "../types";
-import { EXPENSE_CATEGORY_LABELS, filterReportData, getReportKpis, RESELLER_PAYMENT_LABELS } from "../services/reportService";
+import { EXPENSE_CATEGORY_LABELS, filterReportData, getReportKpis, reportResellerId, RESELLER_PAYMENT_LABELS } from "../services/reportService";
+import { usesMovementReport } from "../services/reportReadiness";
 import {
   ArrowLeft,
   FileText, 
@@ -94,6 +95,8 @@ export default function ReportsView({
   // Comprehensive mandatory filters (Section 12)
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  const isProductionPeriodReport = selectedReport === "PRODUCTION_CONSOLIDATED" || selectedReport === "RAW_MATERIAL_CONSUMPTION";
+  const invalidProductionPeriod = isProductionPeriodReport && Boolean(startDate && endDate && startDate > endDate);
   const [selectedStoreIds, setSelectedStoreIds] = useState<string[]>([]);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
@@ -104,6 +107,30 @@ export default function ReportsView({
   const [minQty, setMinQty] = useState<number | undefined>(undefined);
   const [maxQty, setMaxQty] = useState<number | undefined>(undefined);
   const [customerName, setCustomerName] = useState<string>("");
+  const [resellerIds, setResellerIds] = useState<string[]>([]);
+  const isResellerSalesMatrix = selectedReport === "SALES_BY_RESELLER_ARTICLE";
+  const isSalesQuantityMatrix = isResellerSalesMatrix || selectedReport === "SALES_BY_STORE_ARTICLE";
+  const showResellerFilter = isResellerSalesMatrix || (selectedReport === "SALES_BY_ARTICLE" && stores.some(
+    store => store.store_type === "CENTRAL_WAREHOUSE" && selectedStoreIds.includes(store.id)
+  ));
+  const resellerOptions = useMemo(() => {
+    const options = new Map<string, Sale>();
+    if (showResellerFilter) {
+      for (const sale of sales) {
+        if (sale.customer_type !== "REVENDEUR" ||
+            (isResellerSalesMatrix && sale.status !== "VALIDATED") ||
+            (selectedStoreIds.length > 0 && !selectedStoreIds.includes(sale.store_id))) continue;
+        const id = reportResellerId(sale);
+        const previous = options.get(id);
+        if (!previous || sale.created_at > previous.created_at) options.set(id, sale);
+      }
+    }
+    return [...options.entries()].sort(([, a], [, b]) => a.customer_name.localeCompare(b.customer_name, "fr-FR"));
+  }, [showResellerFilter, isResellerSalesMatrix, sales, selectedStoreIds]);
+  const activeResellerIds = useMemo(
+    () => resellerOptions.map(([id]) => id).filter(id => resellerIds.includes(id)),
+    [resellerOptions, resellerIds]
+  );
   const [resellerPaymentStatus, setResellerPaymentStatus] = useState<NonNullable<GeneralFilters["resellerPaymentStatus"]>>("ALL");
   const [supplierId, setSupplierId] = useState("");
   const [expenseCategory, setExpenseCategory] = useState("");
@@ -122,6 +149,7 @@ export default function ReportsView({
     color: string;
   }> = [
     { type: "SALES_BY_STORE_ARTICLE", number: 20, title: "Ventes par article et magasin", description: "Quantités vendues validées : articles en lignes, magasins en colonnes et sous-totaux", icon: Boxes, color: "text-teal-600 bg-teal-50 border-teal-200" },
+    { type: "SALES_BY_RESELLER_ARTICLE", number: 24, title: "Ventes par article et client revendeur", description: "Articles en lignes, clients revendeurs en colonnes et totaux des quantités vendues", icon: Boxes, color: "text-teal-600 bg-teal-50 border-teal-200" },
     { type: "STOCK_BY_ARTICLE", number: 18, title: "\u00c9tat du stock par article", description: "Quantit\u00e9s disponibles consolid\u00e9es par article, filtrables par magasin", icon: Boxes, color: "text-blue-600 bg-blue-50 border-blue-200" },
     { type: "STOCK_STATUS", number: 1, title: "État du stock", description: "Quantités disponibles par magasin, catégorie et valorisation", icon: Boxes, color: "text-blue-600 bg-blue-50 border-blue-200" },
     { type: "STOCK_MOVEMENTS", number: 2, title: "Mouvements de stock", description: "Traçabilité des 14 types de flux avec stocks avant/après", icon: SlidersHorizontal, color: "text-indigo-600 bg-indigo-50 border-indigo-200" },
@@ -134,6 +162,7 @@ export default function ReportsView({
     { type: "SALES_BY_CATEGORY", number: 9, title: "Ventes par catégorie", description: "Performances commerciales des gammes de produits", icon: SlidersHorizontal, color: "text-purple-600 bg-purple-50 border-purple-200" },
     { type: "RAW_MATERIAL_CONSUMPTION", number: 10, title: "Consommation MP", description: "Quantités de matières premières consommées par l'atelier", icon: Factory, color: "text-rose-600 bg-rose-50 border-rose-200" },
     { type: "PRODUCTION", number: 11, title: "Production", description: "Rendements de fabrication et lots de produits finis", icon: Factory, color: "text-indigo-600 bg-indigo-50 border-indigo-200" },
+    { type: "PRODUCTION_CONSOLIDATED", number: 23, title: "Production consolidée", description: "Nombre de fabrications validées et quantités produites par article et par atelier", icon: Factory, color: "text-indigo-600 bg-indigo-50 border-indigo-200" },
     { type: "RETURNS", number: 12, title: "Retours", description: "Surplus et matières premières retournées au dépôt central", icon: RotateCcw, color: "text-amber-600 bg-amber-50 border-amber-200" },
     { type: "AUDIT_LOG", number: 13, title: "Journal d'audit", description: "Traçabilité des opérations sensibles, utilisateurs et appareils", icon: ShieldAlert, color: "text-slate-800 bg-slate-100 border-slate-300" },
     { type: "STOCK_LEDGER", number: 14, title: "Grille des mouvements (Excel)", description: "Par article : stock avant, puis chaque variation (+4 transfert, −1 vente…) et stock après", icon: SlidersHorizontal, color: "text-cyan-600 bg-cyan-50 border-cyan-200" }
@@ -158,6 +187,10 @@ type: "CASH_HANDOVERS" as const, number: 19, title: "Remises de caisse",
 description: "Montants déclarés, reçus, écarts et dépôts bancaires", icon: Wallet,
 color: "text-emerald-600 bg-emerald-50 border-emerald-200"
 }] : [])];
+  const catalogReports = [
+    ...allReports,
+    ...(userAuditReport ? [{ type: "USER_AUDIT" as const, number: 15 }] : []),
+  ].sort((first, second) => first.number - second.number);
 
   const filters = useMemo<GeneralFilters>(() => ({
     supplierId: selectedReport === "SUPPLIER_PURCHASES" ? supplierId || undefined : undefined,
@@ -168,18 +201,19 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
     startDate: selectedReport === "STOCK_BY_ARTICLE" ? undefined : startDate || undefined,
     endDate: selectedReport === "STOCK_BY_ARTICLE" ? undefined : endDate || undefined,
     storeIds: selectedReport === "TREASURY" || (selectedReport === "EXPENSES" && expenseScope === "HEAD_OFFICE") ? [] : selectedStoreIds,
-    statuses: selectedReport === "TREASURY" ? [] : selectedReport === "SALES_BY_STORE_ARTICLE" ? ["VALIDATED"] : selectedReport === "RESELLER_CREDIT" ? [] : selectedStatuses,
+    statuses: selectedReport === "TREASURY" ? [] : isSalesQuantityMatrix ? ["VALIDATED"] : selectedReport === "RESELLER_CREDIT" ? [] : selectedStatuses,
     resellerPaymentStatus: selectedReport === "RESELLER_CREDIT" ? resellerPaymentStatus : undefined,
-    movementTypes: selectedMovementTypes,
-    movementDirection,
+    movementTypes: selectedReport === "STOCK_MOVEMENTS" || selectedReport === "STOCK_LEDGER" ? selectedMovementTypes : [],
+    movementDirection: selectedReport === "STOCK_MOVEMENTS" || selectedReport === "STOCK_LEDGER" ? movementDirection : "ALL",
     categoryIds: ["EXPENSES", "TREASURY"].includes(selectedReport) ? [] : selectedCategoryIds,
     articleType: ["EXPENSES", "TREASURY"].includes(selectedReport) ? "ALL" : articleType,
     searchRef: searchRef || undefined,
     minQty: selectedReport === "STOCK_BY_ARTICLE" ? undefined : minQty,
     maxQty: selectedReport === "STOCK_BY_ARTICLE" ? undefined : maxQty,
-    customerName: customerName || undefined,
-    articleIds: ["STOCK_LEDGER", "SALES_BY_STORE_ARTICLE"].includes(selectedReport) && articleIds.length ? articleIds : undefined
-  }), [supplierId, expenseCategory, expenseScope, treasuryView, treasuryAdminId, selectedReport, resellerPaymentStatus, articleIds, startDate, endDate, selectedStoreIds, selectedStatuses, selectedMovementTypes, movementDirection, selectedCategoryIds, articleType, searchRef, minQty, maxQty, customerName]);
+    customerName: showResellerFilter ? undefined : customerName || undefined,
+    resellerIds: activeResellerIds.length ? activeResellerIds : undefined,
+    articleIds: (isSalesQuantityMatrix || selectedReport === "STOCK_LEDGER" || selectedReport === "PRODUCTION_CONSOLIDATED") && articleIds.length ? articleIds : undefined
+  }), [supplierId, expenseCategory, expenseScope, treasuryView, treasuryAdminId, selectedReport, isSalesQuantityMatrix, resellerPaymentStatus, articleIds, startDate, endDate, selectedStoreIds, selectedStatuses, selectedMovementTypes, movementDirection, selectedCategoryIds, articleType, searchRef, minQty, maxQty, customerName, showResellerFilter, activeResellerIds]);
 
   const filteredData = useMemo(() => filterReportData({
     articles,
@@ -193,7 +227,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
     purchases, treasuryFunds, treasuryMovements,
   expenses,
     cashHandovers
-  }, filters), [articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements, filters]);
+  }, filters, selectedReport), [articles, stores, stocks, transfers, movements, sales, productions, auditLogs, expenses, cashHandovers, purchases, treasuryFunds, treasuryMovements, filters, selectedReport]);
   const kpiData = useMemo(() => ({
     ...filteredData,
     transfers: selectedReport === "RETURNS"
@@ -205,11 +239,11 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
           : filteredData.transfers
   }), [filteredData, selectedReport]);
   const kpis = useMemo(() => getReportKpis(selectedReport, kpiData, categories, filters), [selectedReport, kpiData, categories, filters]);
-  const statusOptions = selectedReport === "SUPPLIER_PURCHASES" ? ["DRAFT", "APPROVED", "RECEIVED", "CANCELLED"] : selectedReport === "SALES_BY_STORE_ARTICLE" ? [] : selectedReport === "CASH_HANDOVERS"
+  const statusOptions = selectedReport === "SUPPLIER_PURCHASES" ? ["DRAFT", "APPROVED", "RECEIVED", "CANCELLED"] : isSalesQuantityMatrix ? [] : selectedReport === "CASH_HANDOVERS"
     ? ["DECLARED", "RECEIVED", "DISCREPANCY", "PARTIALLY_DEPOSITED", "DEPOSITED"]
     : selectedReport.startsWith("SALES")
     ? ["DRAFT", "CHECKING", "VERIFIED", "APPROVED", "VALIDATED", "CANCELLED", "REFUNDED"]
-    : selectedReport === "PRODUCTION" || selectedReport === "RAW_MATERIAL_CONSUMPTION"
+    : selectedReport === "PRODUCTION"
       ? ["DRAFT", "IN_PROGRESS", "COMPLETED", "CANCELLED"]
       : ["TRANSFERS", "RECEIPTS", "DISCREPANCIES", "RETURNS"].includes(selectedReport)
         ? ["DRAFT", "APPROVED", "IN_TRANSIT", "RECEIVED", "VALIDATED", "DISCREPANCY", "CANCELLED"]
@@ -218,10 +252,16 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
           : selectedReport === "EXPENSES"
             ? ["DRAFT", "VALIDATED", "CANCELLED"]
             : [];
-  const movementTypeOptions = [...new Set(movements.map(movement => movement.movement_type))];
+  const movementTypeOptions: StockMovementType[] = [
+    "PURCHASE", "CENTRAL_TO_POS", "CENTRAL_TO_RESELLER", "CENTRAL_TO_MANUFACTURER",
+    "STORE_TO_STORE", "MANUFACTURER_TO_CENTRAL", "MANUFACTURER_TO_STORE",
+    "SALE", "RETURN", "STORE_RETURN", "RECYCLING", "PRODUCTION", "CONSUMPTION",
+    "INVENTORY_ADJUSTMENT", "LOSS", "EXPIRY",
+  ];
 
   // Helper toggle for multi-select
   const toggleStore = (id: string) => {
+    setResellerIds([]);
     if (selectedStoreIds.includes(id)) {
       setSelectedStoreIds(selectedStoreIds.filter(s => s !== id));
     } else {
@@ -246,7 +286,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
   };
 
   const handleLaunchReport = () => {
-    if (!ready) return;
+    if (!ready || invalidProductionPeriod) return;
     onOpenReportViewer(selectedReport, filters);
   };
 
@@ -259,6 +299,10 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
               key={rep.type}
               aria-pressed={isSelected}
               onClick={() => {
+                if (rep.type !== selectedReport) {
+                  setResellerIds([]);
+                  setSelectedStatuses([]);
+                }
                 setSelectedReport(rep.type); onSelectReport?.(rep.type); setShowUserAudit(false);
                 if (rep.type === "STOCK_LEDGER" && !startDate && !endDate) {
                   const now = new Date();
@@ -322,7 +366,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
           <button
             type="button"
             onClick={handleLaunchReport}
-            disabled={!ready}
+            disabled={!ready || invalidProductionPeriod}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-bold text-emerald-950 shadow-lg shadow-emerald-950/20 transition hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c2621]"
           >
             <Printer className="h-4 w-4" />
@@ -343,7 +387,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicateurs du rapport filtré">
         {!ready && <p role="status" className="text-sm text-slate-200">Les données de ce rapport sont en cours de préparation. Vous pouvez choisir un autre rapport.</p>}
         {selectedReport === "STOCK_LEDGER" && <p className="text-sm text-slate-200">Générez la grille pour charger tous les mouvements depuis le serveur, du début à la fin de la période choisie, pour les magasins sélectionnés. La grille s’ouvre une fois le chargement complet. Effacez les dates pour inclure tout l’historique.</p>}
-        {ready && selectedReport !== "STOCK_LEDGER" && kpis.map(kpi => (
+        {ready && !usesMovementReport(selectedReport) && kpis.map(kpi => (
           <div key={kpi.label} className="rounded-2xl border border-white/70 bg-gradient-to-br from-white to-slate-50 p-4 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{kpi.label}</p>
             <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">{kpi.value}</p>
@@ -358,13 +402,13 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
             <h3 id="reports-catalog-title" className="mt-1 text-lg font-bold text-white">Choisir un rapport</h3>
           </div>
           <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300">
-            {allReports.length + (userAuditReport ? 1 : 0)} éditions disponibles
+            {catalogReports.length} éditions disponibles
           </span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {allReports.map(renderReportCard)}
-        {userAuditReport && (
+        {catalogReports.map(report => report.type !== "USER_AUDIT" ? renderReportCard(report) : (
           <button
+            key={report.type}
             type="button"
             aria-pressed={showUserAudit}
             onClick={() => setShowUserAudit(true)}
@@ -376,7 +420,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
           >
             <div>
               <div className="flex items-center justify-between">
-                <span className={`font-mono text-[11px] font-bold tracking-wider ${showUserAudit ? "text-emerald-800" : "text-slate-400"}`}>N° 15</span>
+                <span className={`font-mono text-[11px] font-bold tracking-wider ${showUserAudit ? "text-emerald-800" : "text-slate-400"}`}>N° {report.number}</span>
                 <div className="rounded-xl border border-rose-300/20 bg-rose-400/10 p-2.5 text-rose-300">
                   <ShieldAlert className="h-4 w-4" />
                 </div>
@@ -391,7 +435,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
               <ChevronRight className={`h-4 w-4 transition-transform group-hover:translate-x-0.5 ${showUserAudit ? "text-emerald-700" : "text-slate-500"}`} />
             </div>
           </button>
-        )}
+        ))}
 
 
         </div>
@@ -425,6 +469,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
               setMinQty(undefined);
               setMaxQty(undefined);
               setCustomerName("");
+              setResellerIds([]);
               setResellerPaymentStatus("ALL");
               setArticleIds([]);
               setArticleQuery("");
@@ -462,25 +507,34 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
             </select></label>}
         </div>
         {selectedReport === "TREASURY" && <p className="text-xs text-slate-600">Soldes à la fin de la période. Les transferts entre fonds figurent en sortie du fonds source et en entrée du fonds destinataire.</p>}
+
         {/* Row 1: Date Range, Article Type, Search Ref */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
 
-          {(selectedReport === "TREASURY" || statusOptions.length > 0 || selectedReport === "SALES_BY_STORE_ARTICLE" || selectedReport === "RESELLER_CREDIT" || selectedReport === "STOCK_MOVEMENTS" || selectedReport === "STOCK_LEDGER") && <div>
-            <label className="block font-bold text-slate-700 mb-1">Date de début :</label>
+          {(isProductionPeriodReport || selectedReport === "TREASURY" || statusOptions.length > 0 || isSalesQuantityMatrix || selectedReport === "RESELLER_CREDIT" || selectedReport === "STOCK_MOVEMENTS" || selectedReport === "STOCK_LEDGER") && <div>
+            <label htmlFor="report-start-date" className="block font-bold text-slate-700 mb-1">Date de début :</label>
             <input
+              id="report-start-date"
               type="date"
               value={startDate}
+              max={isProductionPeriodReport && endDate ? endDate : undefined}
+              aria-invalid={invalidProductionPeriod}
+              aria-describedby={invalidProductionPeriod ? "report-period-error" : undefined}
               onChange={(e) => setStartDate(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500"
             />
           </div>}
 
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Date de fin :</label>
+            <label htmlFor="report-end-date" className="block font-bold text-slate-700 mb-1">Date de fin :</label>
             <input
+              id="report-end-date"
               type="date"
               disabled={selectedReport === "STOCK_BY_ARTICLE"}
               value={endDate}
+              min={isProductionPeriodReport && startDate ? startDate : undefined}
+              aria-invalid={invalidProductionPeriod}
+              aria-describedby={invalidProductionPeriod ? "report-period-error" : undefined}
               onChange={(e) => setEndDate(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500"
             />
@@ -512,7 +566,9 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
 
         </div>
 
-        {["STOCK_LEDGER", "SALES_BY_STORE_ARTICLE"].includes(selectedReport) && (
+        {invalidProductionPeriod && <p id="report-period-error" role="alert" className="text-xs text-red-700">La date de fin doit être égale ou postérieure à la date de début.</p>}
+
+        {(isSalesQuantityMatrix || selectedReport === "STOCK_LEDGER" || selectedReport === "PRODUCTION_CONSOLIDATED") && (
           <div className="text-xs">
             <label className="block font-bold text-slate-700 mb-1" htmlFor="ledger-article">Articles précis (Multi-sélection) :</label>
             <input
@@ -531,7 +587,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
                   setArticleQuery(value);
                 }
               }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2"
+              className="input input-sm w-full bg-slate-50 border-slate-300 rounded-lg"
             />
             <datalist id="ledger-article-options">
               {[...articles].filter(article => !articleIds.includes(article.id)).sort((a, b) => a.name.localeCompare(b.name, "fr-FR")).map(article => (
@@ -628,7 +684,36 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
         </>}
         {/* Row 4: Client & Quantity bounds */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div>
+          {showResellerFilter ? (
+            <fieldset id="report-resellers" className="min-w-0">
+              <legend className="mb-1 font-bold text-base-content">Revendeurs</legend>
+              {resellerOptions.length ? (
+                <>
+                  <p className="mb-2 text-base-content/75">
+                    {activeResellerIds.length ? `${activeResellerIds.length} sélectionné(s)` : "Aucune case cochée : tous les clients"}
+                  </p>
+                  <div className="max-h-48 overflow-y-auto rounded-lg border border-base-300 bg-base-200 p-1">
+                    {resellerOptions.map(([id, sale]) => (
+                      <label key={id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-field px-2 py-1 hover:bg-base-300">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-sm shrink-0"
+                          checked={activeResellerIds.includes(id)}
+                          onChange={event => {
+                            const checked = event.target.checked;
+                            setResellerIds(checked ? [...activeResellerIds, id] : activeResellerIds.filter(value => value !== id));
+                          }}
+                        />
+                        <span className="min-w-0 wrap-break-word">
+                          {sale.customer_name}{sale.customer_phone && ` — ${sale.customer_phone}`}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : <p>Aucun revendeur dans l’historique.</p>}
+            </fieldset>
+          ) : <div>
             <label className="block font-bold text-slate-700 mb-1">Nom du Client (pour Ventes) :</label>
             <input
               type="text"
@@ -637,7 +722,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
               onChange={(e) => setCustomerName(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2"
             />
-          </div>
+          </div>}
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">Quantité Min :</label>
@@ -703,7 +788,7 @@ color: "text-emerald-600 bg-emerald-50 border-emerald-200"
           <button
             type="button"
             onClick={handleLaunchReport}
-            disabled={!ready}
+            disabled={!ready || invalidProductionPeriod}
             className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-md flex items-center gap-2 cursor-pointer"
           >
             <Printer className="h-4 w-4" />

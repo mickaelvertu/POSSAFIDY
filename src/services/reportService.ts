@@ -1,4 +1,4 @@
-import { buildSalesStoreMatrix } from "./salesStoreMatrix";
+import { buildSalesQuantityMatrix, buildSalesStoreMatrix } from "./salesStoreMatrix";
 import { expenseRemainingAmount } from './expensePayments';
 import { buildArticleStockRows } from "./stockByArticle";
 import {
@@ -84,11 +84,30 @@ export interface ResellerCreditRow {
   partialCount: number;
 }
 
+export function reportResellerId(sale: Sale): string {
+  return sale.credit_customer_id || JSON.stringify([sale.customer_name.trim().toLocaleLowerCase("fr-FR"), sale.customer_phone || ""]);
+}
+
+export function buildSalesResellerMatrix(data: Pick<ReportData, "articles" | "stores" | "sales">, filters: GeneralFilters) {
+  const storeIds = new Set(data.stores.filter(store => !filters.storeIds.length || filters.storeIds.includes(store.id)).map(store => store.id));
+  const sales = data.sales.filter(sale => sale.status === "VALIDATED" && sale.customer_type === "REVENDEUR" &&
+    storeIds.has(sale.store_id) && (!filters.resellerIds?.length || filters.resellerIds.includes(reportResellerId(sale))));
+  const customers = new Map<string, Sale>();
+  for (const sale of sales) {
+    const id = reportResellerId(sale);
+    const previous = customers.get(id);
+    if (!previous || sale.created_at > previous.created_at) customers.set(id, sale);
+  }
+  const resellers = [...customers.entries()].map(([id, sale]) => ({ id, name: sale.customer_name, phone: sale.customer_phone }))
+    .sort((a, b) => a.name.localeCompare(b.name, "fr-FR") || a.id.localeCompare(b.id));
+  return { resellers, ...buildSalesQuantityMatrix({ articles: data.articles, sales }, filters, resellers.map(reseller => reseller.id), reportResellerId) };
+}
+
 export function buildResellerCreditRows(sales: Sale[]): ResellerCreditRow[] {
   const groups = new Map<string, ResellerCreditRow>();
   for (const sale of sales) {
     if (sale.customer_type !== "REVENDEUR" || sale.status !== "VALIDATED") continue;
-    const id = sale.credit_customer_id || JSON.stringify([sale.customer_name.trim().toLocaleLowerCase("fr-FR"), sale.customer_phone || ""]);
+    const id = reportResellerId(sale);
     const row = groups.get(id) || { id, name: sale.customer_name, phone: sale.customer_phone || "", storeIds: [], count: 0, total: 0, paid: 0, balance: 0, partialCount: 0 };
     const paid = Math.min(sale.total, Math.max(0, sale.amount_paid));
     row.count += 1;
@@ -123,7 +142,41 @@ function matchesQuantity(quantity: number, filters: GeneralFilters): boolean {
     (filters.maxQty === undefined || quantity <= filters.maxQty);
 }
 
-export function filterReportData(data: ReportData, filters: GeneralFilters): ReportData {
+export function isDirectConsumption(movement: StockMovement): boolean {
+  return movement.movement_type === "CONSUMPTION" && movement.reference_type === "CONSUMPTION" && movement.quantity < 0;
+}
+
+export interface ConsolidatedProductionRow {
+  id: string;
+  storeId: string;
+  articleId: string;
+  code: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  productionIds: Set<string>;
+}
+
+export function consolidateProduction(productions: Production[]): ConsolidatedProductionRow[] {
+  const groups = new Map<string, ConsolidatedProductionRow>();
+  for (const production of productions) {
+    if (production.status !== "COMPLETED") continue;
+    for (const output of production.outputs) {
+      const id = JSON.stringify([production.manufacturer_store_id, output.article_id, output.unit]);
+      const row = groups.get(id) ?? {
+        id, storeId: production.manufacturer_store_id, articleId: output.article_id,
+        code: output.article_code, name: output.article_name, unit: output.unit,
+        quantity: 0, productionIds: new Set<string>(),
+      };
+      row.quantity += output.quantity;
+      row.productionIds.add(production.id);
+      groups.set(id, row);
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, "fr") || a.storeId.localeCompare(b.storeId));
+}
+
+export function filterReportData(data: ReportData, filters: GeneralFilters, reportType?: ReportType): ReportData {
   const articleById = new Map(data.articles.map(article => [article.id, article]));
   const storeById = new Map(data.stores.map(store => [store.id, store]));
   const query = normalize(filters.searchRef?.trim());
@@ -168,6 +221,8 @@ export function filterReportData(data: ReportData, filters: GeneralFilters): Rep
   });
 
   const sales = data.sales.filter(sale => {
+    if (reportType === "SALES_BY_RESELLER_ARTICLE" && (sale.status !== "VALIDATED" || sale.customer_type !== "REVENDEUR")) return false;
+    if (filters.resellerIds?.length && (sale.customer_type !== "REVENDEUR" || !filters.resellerIds.includes(reportResellerId(sale)))) return false;
     if (filters.resellerPaymentStatus !== undefined && (
       sale.customer_type !== "REVENDEUR" || sale.status !== "VALIDATED" ||
       (filters.resellerPaymentStatus !== "ALL" && resellerPaymentStatus(sale) !== filters.resellerPaymentStatus)
@@ -180,15 +235,27 @@ export function filterReportData(data: ReportData, filters: GeneralFilters): Rep
       matchesQuery(sale.sale_number, sale.customer_name, sale.seller_name, sale.notes, ...sale.lines.flatMap(line => [line.article_code, line.article_name]));
   });
 
-  const productions = data.productions.filter(production => {
-    const store = storeById.get(production.manufacturer_store_id);
-    const lines = [...production.consumptions, ...production.outputs];
-    const matchingLines = lines.filter(line => matchesArticle(line.article_id));
-    const quantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
-    return matchesStore(production.manufacturer_store_id) && isInPeriod(production.created_at, filters) &&
-      matchesStatus(production.status) && (!articleFiltersActive || matchingLines.length > 0) && matchesQuantity(quantity, filters) &&
-      matchesQuery(production.production_number, production.notes, store?.name, ...lines.flatMap(line => [line.article_code, line.article_name]));
-  });
+  const productionLineKey = reportType === "RAW_MATERIAL_CONSUMPTION" ? "consumptions"
+    : reportType === "PRODUCTION_CONSOLIDATED" ? "outputs" : undefined;
+  const productions = productionLineKey
+    ? data.productions.flatMap(production => {
+      if (production.status !== "COMPLETED" || !matchesStore(production.manufacturer_store_id) ||
+          !isInPeriod(production.validated_at ?? production.created_at, filters)) return [];
+      const store = storeById.get(production.manufacturer_store_id);
+      const lines = production[productionLineKey].filter(line =>
+        matchesArticle(line.article_id) && matchesQuantity(line.quantity, filters) &&
+        matchesQuery(production.production_number, production.notes, store?.name, line.article_code, line.article_name));
+      return lines.length ? [{ ...production, [productionLineKey]: lines }] : [];
+    })
+    : data.productions.filter(production => {
+      const store = storeById.get(production.manufacturer_store_id);
+      const lines = [...production.consumptions, ...production.outputs];
+      const matchingLines = lines.filter(line => matchesArticle(line.article_id));
+      const quantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+      return matchesStore(production.manufacturer_store_id) && isInPeriod(production.created_at, filters) &&
+        matchesStatus(production.status) && (!articleFiltersActive || matchingLines.length > 0) && matchesQuantity(quantity, filters) &&
+        matchesQuery(production.production_number, production.notes, store?.name, ...lines.flatMap(line => [line.article_code, line.article_name]));
+    });
 
   const auditLogs = data.auditLogs.filter(log => {
     const storeMatches = !log.store_id || matchesStore(log.store_id);
@@ -265,6 +332,14 @@ export function getReportKpis(reportType: ReportType, data: ReportData, categori
         label: ["Entrées de la période", "Sorties de la période", "Reste en fin de période"][index], value: money(rows.reduce((sum, row) => sum + row[key], 0))
       }))];
     }
+    case "SALES_BY_RESELLER_ARTICLE": {
+      const matrix = buildSalesResellerMatrix(data, filters);
+      return [
+        { label: "Articles", value: String(matrix.rows.length) },
+        { label: "Clients revendeurs", value: String(matrix.resellers.length) },
+        { label: "Quantités vendues", value: matrix.total.toLocaleString("fr-FR") },
+      ];
+    }
     case "SALES_BY_STORE_ARTICLE": {
       const matrix = buildSalesStoreMatrix(data, filters);
       return [
@@ -339,12 +414,20 @@ export function getReportKpis(reportType: ReportType, data: ReportData, categori
       ];
     case "RAW_MATERIAL_CONSUMPTION": {
       const completed = data.productions.filter(p => p.status === "COMPLETED");
-      const direct = data.movements.filter(m => m.movement_type === "CONSUMPTION" && m.reference_type === "CONSUMPTION" && m.quantity < 0);
+      const direct = data.movements.filter(isDirectConsumption);
       return [
         { label: "Consommations directes", value: String(direct.length) },
         { label: "Lignes consommées", value: String(direct.length + completed.reduce((sum, production) => sum + production.consumptions.length, 0)) },
         { label: "Productions terminées", value: String(completed.length) },
         { label: "Ateliers concernés", value: String(new Set([...completed.map(p => p.manufacturer_store_id), ...direct.map(m => m.store_id)]).size) }
+      ];
+    }
+    case "PRODUCTION_CONSOLIDATED": {
+      const rows = consolidateProduction(data.productions);
+      return [
+        { label: "Fabrications validées", value: String(new Set(rows.flatMap(row => [...row.productionIds])).size) },
+        { label: "Articles produits", value: String(new Set(rows.map(row => row.articleId)).size) },
+        { label: "Ateliers concernés", value: String(new Set(rows.map(row => row.storeId)).size) },
       ];
     }
     case "PRODUCTION":
