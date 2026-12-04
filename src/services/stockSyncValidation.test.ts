@@ -29,6 +29,17 @@ test("changed quantity yields a row with before/after", () => {
   assert.equal(result.rows[0].quantity, 7.5);
 });
 
+test("snapshot updates an existing legacy stock and rejects an ambiguous balance", () => {
+  const [current] = stocks;
+  const legacy = { ...current, id: "stock-s1-a1-1234" };
+  const input = [{ store_id: "s1", article_id: "a1", quantity: 7 }];
+  const result = validateStockSync(input, stores, articles, [legacy]);
+  assert.deepEqual(result.rows, [{ id: legacy.id, store_id: "s1", article_id: "a1", before: 5, quantity: 7 }]);
+  const duplicate = validateStockSync(input, stores, articles, [legacy, current]);
+  assert.equal(duplicate.rows.length, 0);
+  assert.equal(duplicate.errors.length, 1);
+});
+
 test("rejects duplicates, raw materials in POS, negatives and unknown stores", () => {
   const result = validateStockSync([
     { store_id: "s1", article_id: "a1", quantity: 1 },

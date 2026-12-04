@@ -13,6 +13,8 @@ test("POS confirmation permits the receiver while central confirmation separates
   assert.equal(canConfirmReceiptActors(transfer, "other", { store_type: "CENTRAL_WAREHOUSE" }, false), true);
   assert.equal(canConfirmReceiptActors(transfer, undefined, { store_type: "POS" }, false), false);
   assert.equal(canConfirmReceiptActors(transfer, "receiver", undefined, false), false);
+  assert.equal(canConfirmReceiptActors(transfer, "receiver", { store_type: "CENTRAL_WAREHOUSE" }, false, true), true);
+  assert.equal(canConfirmReceiptActors(transfer, "requester", { store_type: "CENTRAL_WAREHOUSE" }, false, true), false);
 });
 
 test("only the assigned depot manager can confirm their own central receipt", () => {

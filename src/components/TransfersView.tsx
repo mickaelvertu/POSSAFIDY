@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 
 import { canApproveTransfer, isWorkshopTransfer } from "../services/transferApproval";
-import { canAccessTransferDestination, isAssignedDepotManager } from "../services/transferReceipt";
+import { canAccessTransferDestination, canConfirmReceiptActors, isAssignedDepotManager } from "../services/transferReceipt";
 
 interface TransfersViewProps {
   focusedTransferId?: string;
@@ -758,11 +758,8 @@ export default function TransfersView({
             const canConfirmReceipt = t.status === "RECEIVED"
               && canValidate
               && isReceiver
-              && (!isCentralDestination || currentUser.roleId === "SUPER_ADMIN" || isDepotManager || (
-                currentUser.uid !== t.received_by &&
-                currentUser.uid !== t.requested_by &&
-                currentUser.uid !== t.approved_by
-              ));
+              && canConfirmReceiptActors(t, currentUser.uid, dst,
+                currentUser.roleId === "SUPER_ADMIN" || isDepotManager, currentUser.roleId === "ADMIN");
             const isSupplierDelivery = t.type === "SUPPLIER_TO_STORE";
             const workshopTransfer = isWorkshopTransfer(t, stores);
             const isSourceOperator = currentUser.roleId === "ADMIN"

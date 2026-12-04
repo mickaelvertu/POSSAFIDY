@@ -54,6 +54,9 @@ export async function applyStockSnapshot(
         const existing = snapshots[index].exists() ? snapshots[index].data() as StoreStock : undefined;
         const before = existing?.quantity ?? 0;
         if (before === row.quantity) return;
+        if (before !== row.before || (!existing && row.id !== `stock-${row.store_id}-${row.article_id}`)) {
+          throw new Error("Le stock a changé depuis la vérification du fichier. Rechargez les stocks et vérifiez le fichier à nouveau.");
+        }
         const stock: StoreStock = {
           ...(existing || { reserved_quantity: 0 }),
           id: row.id,

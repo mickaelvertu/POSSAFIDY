@@ -31,6 +31,19 @@ test("unknown and inaccessible articles do not produce report rows", () => {
   assert.deepEqual(buildArticleStockRows([stock("1", "one", 10)], () => undefined), []);
   assert.deepEqual(buildArticleStockRows([], () => article), []);
 });
+test("stock status selects the latest record per store and article before applying quantity filters", () => {
+  const latest = { ...stock("latest", "one", 0), updated_at: 2 };
+  const older = stock("older", "one", 20);
+  const otherStore = stock("other-store", "two", 6);
+  const otherArticle = { ...stock("other-article", "one", 3), article_id: "b" };
+  const stocks = [latest, older, otherStore, otherArticle];
+  const data: ReportData = { articles: [article], stocks, stores: [], transfers: [], movements: [], sales: [], productions: [], auditLogs: [] };
+  const filters = { storeIds: [], categoryIds: [], statuses: [], movementTypes: [] } as GeneralFilters;
+
+  assert.deepEqual(filterReportData(data, filters, "STOCK_STATUS").stocks, [latest, otherStore, otherArticle]);
+  assert.deepEqual(filterReportData(data, { ...filters, minQty: 1 }, "STOCK_STATUS").stocks, [otherStore, otherArticle]);
+  assert.deepEqual(filterReportData(data, filters, "STOCK_BY_ARTICLE").stocks, stocks);
+});
 test("report 18 waits for stocks but never needs movement history", () => {
   assert.ok(reportSources("STOCK_BY_ARTICLE").includes("Stocks"));
   assert.equal(reportHistory("STOCK_BY_ARTICLE"), null);

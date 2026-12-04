@@ -73,7 +73,7 @@ import type { StockSyncRow } from "../../services/stockSyncValidation";
 import type { InitialStockImportRow } from "../../services/stockImportValidation";
 import { consumeRawMaterial } from "../../services/operationsService";
 import { canApproveTransfer } from "../../services/transferApproval";
-import { canAccessTransferDestination, isAssignedDepotManager } from "../../services/transferReceipt";
+import { canAccessTransferDestination, canConfirmReceiptActors, isAssignedDepotManager } from "../../services/transferReceipt";
 import { assertSaleValidationSize } from "../../services/saleValidationLimits";
 const UsersView = lazy(() => import("../UsersView"));
 const OverviewView = lazy(() => import("../OverviewView"));
@@ -1449,14 +1449,11 @@ export default function AuthenticatedSessionView() {
     const transfer = transfers.find(item => item.id === transferId);
     if (!transfer || transfer.status !== "RECEIVED" || !currentAppUser) return;
     const destinationStore = inventoryStores.find(store => store.id === transfer.destination_store_id);
-    const isCentralDestination = destinationStore?.store_type === "CENTRAL_WAREHOUSE";
     const isAssignedConfirmer = (["ADMIN", "SUPER_ADMIN"].includes(currentAppUser.roleId) || hasPermission(currentAppUser, "transfers.validate"))
       && canAccessTransferDestination(currentAppUser, transfer.destination_store_id)
-      && (!isCentralDestination || currentAppUser.roleId === "SUPER_ADMIN" || isAssignedDepotManager(currentAppUser, destinationStore) || (
-        currentAppUser.uid !== transfer.received_by &&
-        currentAppUser.uid !== transfer.requested_by &&
-        currentAppUser.uid !== transfer.approved_by
-      ));
+      && canConfirmReceiptActors(transfer, currentAppUser.uid, destinationStore,
+        currentAppUser.roleId === "SUPER_ADMIN" || isAssignedDepotManager(currentAppUser, destinationStore),
+        currentAppUser.roleId === "ADMIN");
     if (!isAssignedConfirmer) {
       alert("Un utilisateur autorisé du magasin destinataire doit confirmer cette entrée avec la permission de validation.");
       return;

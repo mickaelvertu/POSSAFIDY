@@ -122,7 +122,13 @@ export function validateStockSync(
   const storeByCode = new Map(stores.map(store => [store.code.toLowerCase(), store]));
   const articleById = new Map(articles.map(article => [article.id, article]));
   const articleByCode = new Map(articles.map(article => [article.code.toLowerCase(), article]));
-  const currentByPair = new Map(stocks.map(stock => [`${stock.store_id}\u0000${stock.article_id}`, stock.quantity]));
+  const currentByPair = new Map<string, StoreStock>();
+  const duplicatePairs = new Set<string>();
+  for (const stock of stocks) {
+    const pair = `${stock.store_id}\u0000${stock.article_id}`;
+    if (currentByPair.has(pair)) duplicatePairs.add(pair);
+    currentByPair.set(pair, stock);
+  }
   const seen = new Set<string>();
   const rows: StockSyncRow[] = [];
   let unchanged = 0;
@@ -148,9 +154,14 @@ export function validateStockSync(
     if (seen.has(pair)) { errors.push(`Ligne ${line} : doublon ${store.code} / ${article.code}.`); return; }
     seen.add(pair);
 
-    const before = currentByPair.get(pair) ?? 0;
+    if (duplicatePairs.has(pair)) {
+      errors.push(`Ligne ${line} : plusieurs fiches de stock pour ${store.code} / ${article.code}.`);
+      return;
+    }
+    const existing = currentByPair.get(pair);
+    const before = existing?.quantity ?? 0;
     if (before === quantity) { unchanged++; return; }
-    rows.push({ id: `stock-${store.id}-${article.id}`, store_id: store.id, article_id: article.id, before, quantity });
+    rows.push({ id: existing?.id ?? `stock-${store.id}-${article.id}`, store_id: store.id, article_id: article.id, before, quantity });
   });
 
   return { rows, unchanged, errors };

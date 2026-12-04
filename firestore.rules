@@ -2115,6 +2115,8 @@ service cloud.firestore {
         )
       );
       allow create: if hasStoreAccess(request.resource.data.store_id) &&
+        (stockId == 'stock-' + request.resource.data.store_id + '-' + request.resource.data.article_id ||
+          !exists(/databases/$(database)/documents/stockReconciliationArchive/$(stockId))) &&
         ((request.resource.data.keys().hasAny(['transfer_receipt']) &&
           request.resource.data.get('quarantine_quantity', 0) == 0 &&
           request.resource.data.reserved_quantity == 0 &&
@@ -2343,6 +2345,7 @@ service cloud.firestore {
             request.resource.data.received_by == resource.data.received_by &&
             (storeData(resource.data.destination_store_id).store_type != 'CENTRAL_WAREHOUSE' ||
               isAssignedDepotManager(resource.data.destination_store_id) ||
+              (isAdmin() && request.auth.uid == resource.data.received_by) ||
               (request.auth.uid != resource.data.received_by &&
                request.auth.uid != resource.data.requested_by &&
                request.auth.uid != resource.data.approved_by)) &&

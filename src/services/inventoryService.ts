@@ -252,7 +252,8 @@ export async function saveTransferWithStockEffects(
         isAssignedDepotManager({ roleId: profile.role, storeIds: profile.assignedStores || [] }, destinationSnapshot.data() as Store | undefined);
       receiptActorsAllowed = canConfirmReceiptActors(
         currentTransfer, transfer.validated_by, destinationSnapshot.data() as Store | undefined,
-        depotManagerConfirmation || (profile?.status === "ACTIVE" && profile.role === "SUPER_ADMIN")
+        depotManagerConfirmation || (profile?.status === "ACTIVE" && profile.role === "SUPER_ADMIN"),
+        profile?.status === "ACTIVE" && profile.role === "ADMIN"
       );
     }
     const validTransition = options.recyclingDecision

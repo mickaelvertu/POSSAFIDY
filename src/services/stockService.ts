@@ -52,7 +52,7 @@ export function updateStockQuantity(
     beforeQty = 0;
     afterQty = Math.max(0, delta);
     newStocks.push({
-      id: `stock-${storeId}-${articleId}-${Date.now()}`,
+      id: `stock-${storeId}-${articleId}`,
       store_id: storeId,
       article_id: articleId,
       quantity: afterQty,
@@ -83,7 +83,7 @@ export function updateQuarantineQuantity(
     newStocks[index] = { ...stocks[index], quarantine_quantity: Math.max(0, afterQty), updated_at: Date.now() };
   } else {
     newStocks.push({
-      id: `stock-${storeId}-${articleId}-${Date.now()}`,
+      id: `stock-${storeId}-${articleId}`,
       store_id: storeId,
       article_id: articleId,
       quantity: 0,

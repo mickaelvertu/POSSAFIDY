@@ -13,10 +13,12 @@ export function canConfirmReceiptActors(
   transfer: Pick<StockTransfer, "received_by" | "requested_by" | "approved_by">,
   validatorId: string | undefined,
   destination: Pick<Store, "store_type"> | undefined,
-  depotManager: boolean
+  mayConfirmWithoutSeparation: boolean,
+  isAdmin = false
 ) {
   if (!validatorId || !destination) return false;
-  return destination.store_type !== "CENTRAL_WAREHOUSE" || depotManager || (
+  return destination.store_type !== "CENTRAL_WAREHOUSE" || mayConfirmWithoutSeparation ||
+    (isAdmin && validatorId === transfer.received_by) || (
     validatorId !== transfer.received_by && validatorId !== transfer.requested_by && validatorId !== transfer.approved_by
   );
 }

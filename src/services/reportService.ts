@@ -193,7 +193,22 @@ export function filterReportData(data: ReportData, filters: GeneralFilters, repo
   const matchesStatus = (status: string) => filters.statuses.length === 0 || filters.statuses.includes(status);
   const matchesQuery = (...values: Array<string | undefined>) => !query || values.some(value => normalize(value).includes(query));
 
-  const stocks = data.stocks.filter(stock => {
+  let stockRows = data.stocks;
+  if (reportType === "STOCK_STATUS") {
+    const latestByStoreAndArticle = new Map<string, StoreStock>();
+    for (const stock of stockRows) {
+      const key = JSON.stringify([stock.store_id, stock.article_id]);
+      const current = latestByStoreAndArticle.get(key);
+      const updatedAt = stock.updated_at ?? -Infinity;
+      const currentUpdatedAt = current?.updated_at ?? -Infinity;
+      if (!current || updatedAt > currentUpdatedAt || (updatedAt === currentUpdatedAt && stock.id < current.id)) {
+        latestByStoreAndArticle.set(key, stock);
+      }
+    }
+    stockRows = [...latestByStoreAndArticle.values()];
+  }
+
+  const stocks = stockRows.filter(stock => {
     const article = articleById.get(stock.article_id);
     const store = storeById.get(stock.store_id);
     return matchesStore(stock.store_id) && isInPeriod(stock.updated_at, filters) && matchesArticle(stock.article_id) &&

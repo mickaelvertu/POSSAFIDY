@@ -84,6 +84,11 @@ test('assigned depot manager records and confirms the same receipt', async t => 
     assert.equal((await commit([write('users/super', { ...profile, ...change })])).status, 200);
     assert.equal((await commit([write('transfers/depot-receipt', confirmed)], token)).status, 403);
   });
+  await t.test('active admin can confirm their own recorded depot receipt', async () => {
+    assert.equal((await commit([write('users/super', { ...profile, role: 'ADMIN', assignedStores: [], permissions: ['transfers.validate'] })])).status, 200);
+    assert.equal((await commit([write('transfers/depot-receipt', confirmed)], token)).status, 200);
+    assert.equal((await commit([write('transfers/depot-receipt', received)])).status, 200);
+  });
   await t.test('assigned manager confirms once and cannot change recorded quantities', async () => {
     assert.equal((await commit([write('users/super', profile)])).status, 200);
     assert.equal((await commit([write('transfers/depot-receipt', { ...confirmed, lines: [{ ...received.lines[0], quantity_accepted: 4 }] })], token)).status, 403);
