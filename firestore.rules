@@ -971,6 +971,26 @@ service cloud.firestore {
         a.status == 'CANCELLED' && a.cancelled_by == request.auth.uid;
     }
     match /purchases/{purchaseId} {
+      function matchesConfirmedReceipt() {
+        let transfer = getAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)).data;
+        let storeId = resource.data.store_id;
+        let central = storeData(storeId).store_type == 'CENTRAL_WAREHOUSE';
+        let assigned = currentProfile().get('assignedStores', []).hasAny([storeId]);
+        let receiver = request.resource.data.received_by;
+        return transfer.status in ['VALIDATED', 'DISCREPANCY'] &&
+          transfer.purchase_id == purchaseId && transfer.received_by == receiver &&
+          ((central && transfer.validated_by == request.auth.uid &&
+            (isAdmin() || (assigned && (receiver != request.auth.uid || isAssignedDepotManager(storeId))))) ||
+           (!central && assigned && receiver == request.auth.uid));
+      }
+
+      allow update: if resource.data.status == 'APPROVED' &&
+        request.resource.data.status == 'RECEIVED' &&
+        hasStoreAccess(resource.data.store_id) &&
+        request.resource.data.received_by is string &&
+        changesOnly(['status', 'received_by', 'received_by_name', 'received_at', 'updated_at']) &&
+        matchesConfirmedReceipt();
+
       allow update: if isSuperAdmin() && resource.data.get('status', 'RECEIVED') in ['DRAFT', 'APPROVED', 'RECEIVED'] &&
         request.resource.data.status == 'CANCELLED' && request.resource.data.cancelled_by == request.auth.uid &&
         request.resource.data.cancelled_at is number && request.resource.data.updated_at == request.resource.data.cancelled_at &&
@@ -1076,32 +1096,6 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/transfers/$(request.resource.data.transfer_id)).data.requested_by == resource.data.created_by &&
         getAfter(/databases/$(database)/documents/transfers/$(request.resource.data.transfer_id)).data.destination_store_id == resource.data.store_id &&
         getAfter(/databases/$(database)/documents/transfers/$(request.resource.data.transfer_id)).data.supplier_id == resource.data.supplier_id
-      ) || (
-        isActiveUser() &&
-        resource.data.status == 'APPROVED' &&
-        request.resource.data.status == 'RECEIVED' &&
-        request.resource.data.transfer_id == resource.data.transfer_id &&
-        hasStoreAccess(resource.data.store_id) &&
-        userData(request.auth.uid).assignedStores.hasAny([resource.data.store_id]) &&
-        request.resource.data.received_by is string &&
-        changesOnly([
-          'status', 'received_by', 'received_by_name', 'received_at', 'updated_at'
-        ]) &&
-        existsAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)) &&
-        getAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)).data.status in ['VALIDATED', 'DISCREPANCY'] &&
-        getAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)).data.purchase_id == purchaseId &&
-        getAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)).data.received_by == request.resource.data.received_by &&
-        (
-          (
-            storeData(resource.data.store_id).store_type == 'CENTRAL_WAREHOUSE' &&
-            getAfter(/databases/$(database)/documents/transfers/$(resource.data.transfer_id)).data.validated_by == request.auth.uid &&
-            (request.resource.data.received_by != request.auth.uid || isAssignedDepotManager(resource.data.store_id))
-          ) ||
-          (
-            storeData(resource.data.store_id).store_type != 'CENTRAL_WAREHOUSE' &&
-            request.resource.data.received_by == request.auth.uid
-          )
-        )
       );
     }
 

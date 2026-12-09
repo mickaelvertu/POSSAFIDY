@@ -88,6 +88,37 @@ test('super admin records and confirms their own depot receipt with one stock cr
   }
 });
 
+test('admin with all-store access confirms their own supplier receipt once', async () => {
+  await seed('ADMIN');
+  const transfer = {
+    id: 'supplier-receipt', type: 'SUPPLIER_TO_STORE', status: 'RECEIVED',
+    source_store_id: 'supplier-plastics', destination_store_id: 'central', purchase_id: 'supplier-purchase',
+    requested_by: 'buyer', approved_by: 'buyer', received_by: 'super', received_at: 2,
+    lines: [{ article_id: 'bottle', quantity_sent: 3000, quantity_received: 3000, quantity_accepted: 3000 }],
+    created_at: 1, updated_at: 2,
+  } as StockTransfer;
+  assert.equal((await commit([
+    write('stores/central', { store_type: 'CENTRAL_WAREHOUSE', is_active: true }),
+    write('articles/bottle', { article_type: 'RAW_MATERIAL' }),
+    write('transfers/supplier-receipt', transfer),
+    write('purchases/supplier-purchase', { status: 'APPROVED', store_id: 'central', transfer_id: transfer.id }),
+  ])).status, 200);
+  const confirmed: StockTransfer = { ...transfer, status: 'VALIDATED', validated_by: 'super', validated_at: 3, updated_at: 3 };
+  const movement = {
+    id: 'supplier-credit', store_id: 'central', article_id: 'bottle', movement_type: 'PURCHASE',
+    reference_type: 'PURCHASE', reference_id: transfer.purchase_id,
+    quantity: 3000, created_by: 'super', created_at: 3,
+  } as StockMovement;
+  const confirm = () => saveTransferWithStockEffects(confirmed, [], [movement], audit('supplier-transfer'), audit('supplier-purchase'));
+  assert.equal((await confirm()).stocks[0].quantity, 3000);
+  const purchase = await (await read('purchases/supplier-purchase')).json();
+  assert.equal(purchase.fields.status.stringValue, 'RECEIVED');
+  assert.equal(purchase.fields.received_by.stringValue, 'super');
+  await assert.rejects(confirm());
+  const stock = await (await read('stocks/stock-central-bottle')).json();
+  assert.equal(stock.fields.quantity.integerValue, '3000');
+});
+
 test('manager confirms 17 received central-to-POS lines atomically without double credit', async () => {
   await seed();
   const lines = Array.from({ length: 17 }, (_, i) => ({ id: `line-${i}`, article_id: `receipt-${i}`, quantity_sent: 2, quantity_received: 2, quantity_accepted: 2, quantity_rejected: 0 }));
