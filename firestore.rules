@@ -2277,6 +2277,17 @@ service cloud.firestore {
               (isAdmin() && resource.data.requested_by != request.auth.uid) ||
               (
                 hasPermission('transfers.create') && hasPermission('transfers.ship') &&
+                resource.data.requested_by == request.auth.uid &&
+                hasStoreAccess(resource.data.source_store_id) &&
+                resource.data.type in ['CENTRAL_TO_MANUFACTURER', 'STORE_TO_STORE'] &&
+                !('purchase_id' in resource.data) &&
+                storeData(resource.data.source_store_id).store_type == 'CENTRAL_WAREHOUSE' &&
+                storeData(resource.data.source_store_id).is_active == true &&
+                storeData(resource.data.destination_store_id).store_type == 'MANUFACTURER' &&
+                storeData(resource.data.destination_store_id).is_active == true
+              ) ||
+              (
+                hasPermission('transfers.create') && hasPermission('transfers.ship') &&
                 isActiveUser() &&
                 userData(request.auth.uid).assignedStores.hasAny([resource.data.source_store_id]) &&
                 resource.data.source_store_id != resource.data.destination_store_id &&

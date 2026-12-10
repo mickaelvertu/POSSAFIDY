@@ -1209,7 +1209,7 @@ export default function AuthenticatedSessionView() {
     const transfer = transfers.find(item => item.id === transferId);
     if (!transfer || transfer.status !== "DRAFT") return;
     if (!currentAppUser || !canApproveTransfer(currentAppUser, transfer, inventoryStores)) {
-      alert("L’approbation nécessite un opérateur autorisé de l’atelier source pour un transfert entre ateliers, ou un administrateur différent du demandeur.");
+      alert("Vous n’avez pas les droits nécessaires pour approuver ce transfert.");
       return;
     }
     const timestamp = Date.now();

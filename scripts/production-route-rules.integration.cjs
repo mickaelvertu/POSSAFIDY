@@ -61,6 +61,31 @@ test('production routes allow workshops and depots but deny POS in both directio
   });
 });
 
+test('DEP to PRD draft approval by its creator', async () => {
+  const seed = await commit([
+    write('users/super', { role: 'MAGASINIER', status: 'ACTIVE', permissions: ['transfers.create', 'transfers.ship'], assignedStores: ['depot'] }),
+    write('stores/depot', { store_type: 'CENTRAL_WAREHOUSE', is_active: true }),
+    write('stores/lab', { store_type: 'MANUFACTURER', is_active: true }),
+    write('stores/pos', { store_type: 'POS', is_active: true })
+  ]);
+  assert.equal(seed.status, 200, JSON.stringify(seed.body));
+  for (const [id, destination, type, expected] of [
+    ['depot-approval', 'lab', 'CENTRAL_TO_MANUFACTURER', 200],
+    ['legacy-depot-approval', 'lab', 'STORE_TO_STORE', 200],
+    ['depot-pos-approval', 'pos', 'CENTRAL_TO_POS', 403]
+  ]) {
+    const draft = {
+      id, source_store_id: 'depot', destination_store_id: destination, type, status: 'DRAFT',
+      requested_by: 'super', created_at: 1, lines: [{ article_id: 'material', quantity_sent: 5 }]
+    };
+    assert.equal((await commit([write('transfers/' + id, draft)], token)).status, 200);
+    const result = await commit([write('transfers/' + id, {
+      ...draft, status: 'APPROVED', approved_by: 'super', approved_at: 2
+    })], token);
+    assert.equal(result.status, expected, JSON.stringify(result.body));
+  }
+});
+
 test('assigned depot manager records and confirms the same receipt', async t => {
   const transfer = { id: 'depot-receipt', source_store_id: 'lab', destination_store_id: 'depot', type: 'MANUFACTURER_TO_CENTRAL', status: 'IN_TRANSIT', requested_by: 'super', approved_by: 'super', created_at: 1, lines: [{ article_id: 'finished', quantity_sent: 5, quantity_received: 0, quantity_accepted: 0, quantity_rejected: 0 }] };
   const received = { ...transfer, status: 'RECEIVED', received_by: 'super', received_by_name: 'Manager', received_at: 2, updated_at: 2, has_discrepancy: false, lines: [{ ...transfer.lines[0], quantity_received: 5, quantity_accepted: 5 }] };

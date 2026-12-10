@@ -57,3 +57,19 @@ test("other routes still require an administrator different from the requester",
     assert.equal(canApproveTransfer({ ...admin, uid: "maker" }, otherRoute, stores), false);
   }
 });
+
+test("only the authorized depot creator can self-approve a depot-to-production draft", () => {
+  const depotStores = stores.map(store => store.id === "source"
+    ? { ...store, store_type: "CENTRAL_WAREHOUSE" as const }
+    : store);
+  for (const type of ["CENTRAL_TO_MANUFACTURER", "STORE_TO_STORE"] as const) {
+    const draft = { ...transfer, type };
+    assert.equal(canApproveTransfer(operator, draft, depotStores), true);
+    assert.equal(canApproveTransfer({ ...operator, roleId: "ADMIN", storeIds: [], permissions: [] }, draft, depotStores), true);
+    assert.equal(canApproveTransfer({ ...operator, uid: "colleague" }, draft, depotStores), false);
+    assert.equal(canApproveTransfer({ ...operator, storeIds: ["destination"] }, draft, depotStores), false);
+    assert.equal(canApproveTransfer({ ...operator, permissions: ["transfers.create"] }, draft, depotStores), false);
+    assert.equal(canApproveTransfer(operator, { ...draft, purchase_id: "purchase" }, depotStores), false);
+    assert.equal(canApproveTransfer(operator, draft, depotStores.map(store => ({ ...store, is_active: false }))), false);
+  }
+});

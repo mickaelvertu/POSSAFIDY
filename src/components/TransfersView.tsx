@@ -631,7 +631,7 @@ export default function TransfersView({
         <div className="flex items-center gap-2 text-xs font-mono min-w-max">
           <span className="bg-slate-800 text-slate-200 px-2.5 py-1 rounded-md border border-slate-700">1. Demande</span>
           <ArrowRight className="size-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-          <span className="bg-blue-950 text-blue-300 px-2.5 py-1 rounded-md border border-blue-800">2. Approbation (Admin)</span>
+          <span className="bg-blue-950 text-blue-300 px-2.5 py-1 rounded-md border border-blue-800">2. Approbation</span>
           <ArrowRight className="size-3.5 shrink-0 text-slate-500" aria-hidden="true" />
           <span className="bg-indigo-950 text-indigo-300 px-2.5 py-1 rounded-md border border-indigo-800">3. Expédition (stock source débité)</span>
           <ArrowRight className="size-3.5 shrink-0 text-slate-500" aria-hidden="true" />
@@ -1493,7 +1493,7 @@ export default function TransfersView({
                     <p className="text-xs font-medium text-rose-700">{transferFormIssue}</p>
                   )}
                   {!transferFormIssue && (
-                    <p className="text-xs text-slate-500">La demande sera envoyée à l'administration pour approbation.</p>
+                    <p className="text-xs text-slate-500">La demande sera enregistrée en attente d’approbation.</p>
                   )}
                 </div>
                 <div className="flex justify-end gap-2">
